@@ -45,7 +45,10 @@ async def voice_connection(websocket: WebSocket):
         await websocket.close()
         return
 
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(
+    api_key=api_key,
+    http_options=types.HttpOptions(api_version="v1beta")
+)
 
     try:
         async with client.aio.live.connect(
