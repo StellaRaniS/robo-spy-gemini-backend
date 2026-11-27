@@ -2,10 +2,11 @@ import asyncio
 import logging
 import os
 from io import BytesIO
+import wave
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse,Response
 from google import genai
 from google.genai import types
 from PIL import Image
@@ -124,6 +125,83 @@ def live_config():
         ],
     )
 
+@app.get("/greeting.wav")
+async def greeting_wav():
+    greeting = (
+        "Hello! I am ROBO SPY 2.0, your smart assistant. "
+        "I am ready to help you. Please tell me what you need!"
+    )
+
+    try:
+        client = get_client()
+
+        config = types.LiveConnectConfig(
+            response_modalities=["AUDIO"],
+            system_instruction=(
+                "Speak the user's sentence exactly as written. "
+                "Do not add, remove, or change any words."
+            ),
+            speech_config=types.SpeechConfig(
+                voice_config=types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                        voice_name="Puck"
+                    )
+                )
+            )
+        )
+
+        audio_chunks = []
+
+        async with client.aio.live.connect(
+            model=LIVE_MODEL,
+            config=config
+        ) as session:
+
+            await session.send_client_content(
+                turns=types.Content(
+                    role="user",
+                    parts=[types.Part(text=greeting)]
+                ),
+                turn_complete=True
+            )
+
+            async for response in session.receive():
+                if response.server_content:
+                    turn = response.server_content.model_turn
+
+                    if turn and turn.parts:
+                        for part in turn.parts:
+                            if part.inline_data and part.inline_data.data:
+                                audio_chunks.append(part.inline_data.data)
+
+                    if response.server_content.turn_complete:
+                        break
+
+        audio_data = b"".join(audio_chunks)
+
+        if not audio_data:
+            raise RuntimeError("Gemini returned no greeting audio.")
+
+        wav_buffer = BytesIO()
+
+        with wave.open(wav_buffer, "wb") as wav_file:
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(24000)
+            wav_file.writeframes(audio_data)
+
+        return Response(
+            content=wav_buffer.getvalue(),
+            media_type="audio/wav",
+            headers={"Cache-Control": "no-store"}
+        )
+
+    except Exception as exc:
+        log.exception("Greeting generation failed")
+        return JSONResponse(
+            status_code=502,
+            content={"error": str(exc)[:300]}
+        )
 
 @app.get("/")
 async def root():
