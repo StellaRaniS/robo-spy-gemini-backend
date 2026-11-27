@@ -140,3 +140,185 @@ async def health():
         "output_audio": f"PCM16 mono {OUTPUT_RATE} Hz",
     }
 
+
+# =====================================================
+# ROBO SPY 2.0 - WEBSOCKET / GEMINI LIVE
+# ESP32 sends: binary PCM16 audio, then text "END"
+# Backend sends: READY, AUDIO_START, binary audio,
+# AUDIO_END, optional image messages, then DONE
+# =====================================================
+
+@app.websocket("/ws")
+async def robo_spy_websocket(websocket: WebSocket):
+    await websocket.accept()
+    log.info("ROBO SPY ESP32 connected")
+
+    try:
+        # Tell the ESP32 that the WebSocket is ready.
+        await websocket.send_text("READY")
+
+        while True:
+            pcm_audio = bytearray()
+
+            # Receive the complete recording from the ESP32.
+            while True:
+                message = await websocket.receive()
+
+                if message["type"] == "websocket.disconnect":
+                    log.info("ESP32 disconnected")
+                    return
+
+                if message.get("bytes") is not None:
+                    pcm_audio.extend(message["bytes"])
+
+                elif message.get("text") == "END":
+                    break
+
+                elif message.get("text") == "PING":
+                    await websocket.send_text("PONG")
+
+            if not pcm_audio:
+                await websocket.send_text("ERROR: No audio received")
+                continue
+
+            log.info("Received %d bytes of audio", len(pcm_audio))
+
+            try:
+                client = get_client()
+
+                async with client.aio.live.connect(
+                    model=LIVE_MODEL,
+                    config=live_config()
+                ) as session:
+
+                    # Send the complete recorded audio as one user turn.
+                    audio_part = types.Part(
+                        inline_data=types.Blob(
+                            data=bytes(pcm_audio),
+                            mime_type="audio/pcm;rate=16000"
+                        )
+                    )
+
+                    await session.send_client_content(
+                        turns=types.Content(
+                            role="user",
+                            parts=[audio_part]
+                        ),
+                        turn_complete=True
+                    )
+
+                    audio_started = False
+
+                    # Receive Gemini's response.
+                    async for response in session.receive():
+
+                        # Handle generated audio.
+                        server_content = response.server_content
+
+                        if server_content and server_content.model_turn:
+                            for part in server_content.model_turn.parts or []:
+
+                                if part.inline_data:
+                                    mime = part.inline_data.mime_type or ""
+
+                                    if mime.startswith("audio/pcm"):
+                                        if not audio_started:
+                                            await websocket.send_text(
+                                                f"AUDIO_START:{OUTPUT_RATE}"
+                                            )
+                                            audio_started = True
+
+                                        await websocket.send_bytes(
+                                            part.inline_data.data
+                                        )
+
+                        # Handle the show_image function call.
+                        if response.tool_call:
+                            function_responses = []
+
+                            for call in response.tool_call.function_calls:
+                                if call.name == "show_image":
+                                    try:
+                                        prompt = call.args.get("prompt", "")
+
+                                        if not prompt:
+                                            raise ValueError("Image prompt is empty")
+
+                                        image_result = await client.aio.models.generate_images(
+                                            model=IMAGE_MODEL,
+                                            prompt=prompt,
+                                            config=types.GenerateImagesConfig(
+                                                number_of_images=1
+                                            )
+                                        )
+
+                                        generated = image_result.generated_images[0]
+                                        image_bytes = generated.image.image_bytes
+
+                                        # Prepare the image for the 128x160 TFT.
+                                        with Image.open(BytesIO(image_bytes)) as img:
+                                            img = img.convert("RGB")
+                                            img = img.resize((128, 160))
+                                            output = BytesIO()
+                                            img.save(
+                                                output,
+                                                format="JPEG",
+                                                quality=80
+                                            )
+                                            jpeg_data = output.getvalue()
+
+                                        await websocket.send_text("IMAGE_START")
+                                        await websocket.send_bytes(jpeg_data)
+                                        await websocket.send_text("IMAGE_END")
+
+                                        result = {"status": "success"}
+
+                                    except Exception as image_error:
+                                        log.exception("Image generation failed")
+                                        await websocket.send_text(
+                                            f"IMAGE_ERROR:{str(image_error)}"
+                                        )
+                                        result = {
+                                            "status": "error",
+                                            "message": str(image_error)
+                                        }
+
+                                    function_responses.append(
+                                        types.FunctionResponse(
+                                            id=call.id,
+                                            name=call.name,
+                                            response=result
+                                        )
+                                    )
+
+                            if function_responses:
+                                await session.send_tool_response(
+                                    function_responses=function_responses
+                                )
+
+                        # Gemini has finished this response.
+                        if server_content and server_content.turn_complete:
+                            break
+
+                    if audio_started:
+                        await websocket.send_text("AUDIO_END")
+
+                    await websocket.send_text("DONE")
+                    log.info("Gemini response completed")
+
+            except Exception as gemini_error:
+                log.exception("Gemini processing failed")
+                await websocket.send_text(
+                    f"ERROR:{str(gemini_error)}"
+                )
+
+    except WebSocketDisconnect:
+        log.info("ROBO SPY WebSocket disconnected")
+
+    except Exception:
+        log.exception("WebSocket error")
+        try:
+            await websocket.close()
+        except Exception:
+            pass
+
