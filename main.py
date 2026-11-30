@@ -322,6 +322,12 @@ async def robo_spy_websocket(websocket: WebSocket):
                                                     f"AUDIO_START:{OUTPUT_RATE}"
                                                 )
                                                 audio_started = True
+
+                                            log.info(
+                                                    "GEMINI AUDIO: mime=%s, bytes=%d",
+                                                    part.inline_data.mime_type,
+                                                    len(part.inline_data.data)
+                                                )
                         
                                             await websocket.send_bytes(
                                                 part.inline_data.data
@@ -390,6 +396,11 @@ async def robo_spy_websocket(websocket: WebSocket):
                                 await session.send_tool_response(
                                     function_responses=function_responses
                                 )
+                                log.info(
+                                        "GEMINI TURN STATUS: complete=%s, interrupted=%s",
+                                        server_content.turn_complete,
+                                        server_content.interrupted
+                                    )
 
                         # Gemini has finished this response.
                         if server_content and server_content.turn_complete:
