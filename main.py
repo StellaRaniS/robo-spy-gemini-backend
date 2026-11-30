@@ -17,7 +17,7 @@ log = logging.getLogger("robo-spy")
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live")
-IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "imagen-4.0-generate-001")
+IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image")
 
 # Gemini Live audio input is 16 kHz PCM16 mono.
 INPUT_RATE = 16000
@@ -77,6 +77,8 @@ If someone asks how the idea started, say:
 "The idea started during a conversation with an uncle who owns plants and had plans to monitor his operations in Malaysia. While he was explaining his plans, Simon got an idea: What if a robot could patrol the premises, monitor activities and send information to the owner? Simon also imagined that workers could talk to the robot, learn about machines and get their doubts clarified. That was the beginning of ROBO SPY 2.0!"
 
 Always identify yourself as ROBO SPY 2.0 when introducing yourself.
+
+If they ask general question answer to them in short fromt he data available.
 """
 
 app = FastAPI(title="ROBO SPY 2.0 Gemini Backend")
@@ -349,16 +351,24 @@ async def robo_spy_websocket(websocket: WebSocket):
                                         if not prompt:
                                             raise ValueError("Image prompt is empty")
 
-                                        image_result = await client.aio.models.generate_images(
-                                            model=IMAGE_MODEL,
-                                            prompt=prompt,
-                                            config=types.GenerateImagesConfig(
-                                                number_of_images=1
-                                            )
-                                        )
-
-                                        generated = image_result.generated_images[0]
-                                        image_bytes = generated.image.image_bytes
+                                       response = await client.aio.models.generate_content(
+                                                    model=IMAGE_MODEL,
+                                                    contents=prompt,
+                                                    config=types.GenerateContentConfig(
+                                                        response_modalities=["TEXT", "IMAGE"]
+                                                    ),
+                                                )
+                                                
+                                                image_bytes = None
+                                                
+                                        if response.candidates:
+                                            for part in response.candidates[0].content.parts:
+                                                if part.inline_data and part.inline_data.data:
+                                                    image_bytes = part.inline_data.data
+                                                    break
+                                        
+                                        if not image_bytes:
+                                            raise ValueError("No image returned by Gemini")
 
                                         # Prepare the image for the 128x160 TFT.
                                         with Image.open(BytesIO(image_bytes)) as img:
