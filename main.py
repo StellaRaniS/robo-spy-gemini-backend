@@ -294,7 +294,7 @@ async def robo_spy_websocket(websocket: WebSocket):
                         # Handle generated audio.
                         server_content = response.server_content
                         if server_content:
-                        if server_content.input_transcription:
+                          if server_content.input_transcription:
                             log.info(
                                 "GEMINI HEARD: %s",
                                 server_content.input_transcription.text
