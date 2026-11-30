@@ -94,6 +94,7 @@ def get_client():
 def live_config():
     return types.LiveConnectConfig(
         response_modalities=["AUDIO"],
+        input_audio_transcription=types.AudioTranscriptionConfig(),
         system_instruction=SYSTEM_INSTRUCTION,
         speech_config=types.SpeechConfig(
             voice_config=types.VoiceConfig(
@@ -292,6 +293,18 @@ async def robo_spy_websocket(websocket: WebSocket):
 
                         # Handle generated audio.
                         server_content = response.server_content
+                        if server_content:
+                        if server_content.input_transcription:
+                            log.info(
+                                "GEMINI HEARD: %s",
+                                server_content.input_transcription.text
+                            )
+                    
+                        if server_content.output_transcription:
+                            log.info(
+                                "GEMINI RESPONSE: %s",
+                                server_content.output_transcription.text
+                            )
 
                         if server_content and server_content.model_turn:
                             for part in server_content.model_turn.parts or []:
