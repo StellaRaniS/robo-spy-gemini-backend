@@ -293,35 +293,39 @@ async def robo_spy_websocket(websocket: WebSocket):
 
                         # Handle generated audio.
                         server_content = response.server_content
-                        if server_content:
-                          if server_content.input_transcription:
-                            log.info(
-                                "GEMINI HEARD: %s",
-                                server_content.input_transcription.text
+
+                        if server_content is not None:
+                            # Log what Gemini heard.
+                            input_transcription = getattr(
+                                server_content, "input_transcription", None
                             )
-                    
-                        if server_content.output_transcription:
-                            log.info(
-                                "GEMINI RESPONSE: %s",
-                                server_content.output_transcription.text
+                            if input_transcription is not None:
+                                log.info("GEMINI HEARD: %s", input_transcription.text)
+                        
+                            # Log Gemini's spoken response, if available.
+                            output_transcription = getattr(
+                                server_content, "output_transcription", None
                             )
-
-                        if server_content and server_content.model_turn:
-                            for part in server_content.model_turn.parts or []:
-
-                                if part.inline_data:
-                                    mime = part.inline_data.mime_type or ""
-
-                                    if mime.startswith("audio/pcm"):
-                                        if not audio_started:
-                                            await websocket.send_text(
-                                                f"AUDIO_START:{OUTPUT_RATE}"
+                            if output_transcription is not None:
+                                log.info("GEMINI RESPONSE: %s", output_transcription.text)
+                        
+                            # Handle generated audio.
+                            if server_content.model_turn:
+                                for part in server_content.model_turn.parts or []:
+                        
+                                    if part.inline_data:
+                                        mime = part.inline_data.mime_type or ""
+                        
+                                        if mime.startswith("audio/pcm"):
+                                            if not audio_started:
+                                                await websocket.send_text(
+                                                    f"AUDIO_START:{OUTPUT_RATE}"
+                                                )
+                                                audio_started = True
+                        
+                                            await websocket.send_bytes(
+                                                part.inline_data.data
                                             )
-                                            audio_started = True
-
-                                        await websocket.send_bytes(
-                                            part.inline_data.data
-                                        )
 
                         # Handle the show_image function call.
                         if response.tool_call:
