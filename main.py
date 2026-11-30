@@ -329,9 +329,13 @@ async def robo_spy_websocket(websocket: WebSocket):
                                                     len(part.inline_data.data)
                                                 )
                         
-                                            await websocket.send_bytes(
-                                                part.inline_data.data
-                                            )
+                                            OUT_CHUNK = 2048  # bytes, keep it even (16-bit samples)
+
+                                            async def send_audio(websocket, data: bytes):
+                                                for i in range(0, len(data), OUT_CHUNK):
+                                                    await websocket.send_bytes(data[i:i+OUT_CHUNK])
+                                                    await asyncio.sleep(0)  # let other tasks run
+                                            await send_audio(websocket, part.inline_data.data)
 
                         # Handle the show_image function call.
                         if response.tool_call:
@@ -404,6 +408,9 @@ async def robo_spy_websocket(websocket: WebSocket):
 
                         # Gemini has finished this response.
                         if server_content and server_content.turn_complete:
+                          if audio_started:
+                            await websocket.send_text("AUDIO_END")
+                            audio_started = False
                             break
 
                     if audio_started:
