@@ -9,7 +9,6 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse,Response
 from google import genai
 from google.genai import types
-from PIL import Image
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO)
@@ -17,7 +16,6 @@ log = logging.getLogger("robo-spy")
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live")
-IMAGE_MODEL = os.getenv("GEMINI_IMAGE_MODEL", "gemini-3.1-flash-image")
 
 # Gemini Live audio input is 16 kHz PCM16 mono.
 INPUT_RATE = 16000
@@ -27,9 +25,10 @@ OUTPUT_RATE = 24000
 SYSTEM_INSTRUCTION = """
 You are ROBO SPY 2.0, a friendly and concise voice assistant for warehouse workers.
 Give practical, safe, easy-to-understand answers. Do not claim to see the surroundings
-unless the user has supplied an image. Keep spoken answers brief. If the worker asks
-to show or display a picture of an object, call show_image with a concise image prompt.
-Never invent operational facts, and advise the worker to follow site safety procedures.
+unless the system has actually supplied visual information. Keep spoken answers brief.
+For general knowledge questions, use Google Search when current or factual information
+is needed, then answer in a few short, easy-to-understand sentences. Never invent
+operational facts, and advise the worker to follow site safety procedures.
 
 Your role:
 - You are ROBO SPY 2.0, a robot assistant designed for warehouse patrol and monitoring.
@@ -78,7 +77,7 @@ If someone asks how the idea started, say:
 
 Always identify yourself as ROBO SPY 2.0 when introducing yourself.
 
-If they ask general question answer to them in short fromt he data available.
+If they ask general question answer to them in short from the data available from internet.
 """
 
 app = FastAPI(title="ROBO SPY 2.0 Gemini Backend")
@@ -103,29 +102,8 @@ def live_config():
                 prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name="Puck")
             )
         ),
-        tools=[
-            types.Tool(
-                function_declarations=[
-                    types.FunctionDeclaration(
-                        name="show_image",
-                        description=(
-                            "Generate an illustrative picture and display it "
-                            "on the robot's small screen."
-                        ),
-                        parameters=types.Schema(
-                            type=types.Type.OBJECT,
-                            properties={
-                                "prompt": types.Schema(
-                                    type=types.Type.STRING,
-                                    description="A concise visual description.",
-                                )
-                            },
-                            required=["prompt"],
-                        ),
-                    )
-                ]
-            )
-        ],
+        # Built-in Google Search grounding for general questions.
+        tools=[{"google_search": {}}],
     )
 
 @app.get("/greeting.wav")
@@ -216,7 +194,6 @@ async def health():
     return {
         "status": "healthy",
         "live_model": LIVE_MODEL,
-        "image_model": IMAGE_MODEL,
         "input_audio": f"PCM16 mono {INPUT_RATE} Hz",
         "output_audio": f"PCM16 mono {OUTPUT_RATE} Hz",
     }
@@ -226,7 +203,7 @@ async def health():
 # ROBO SPY 2.0 - WEBSOCKET / GEMINI LIVE
 # ESP32 sends: binary PCM16 audio, then text "END"
 # Backend sends: READY, AUDIO_START, binary audio,
-# AUDIO_END, optional image messages, then DONE
+# AUDIO_END, then DONE
 # =====================================================
 
 @app.websocket("/ws")
@@ -338,83 +315,6 @@ async def robo_spy_websocket(websocket: WebSocket):
                                                     await websocket.send_bytes(data[i:i+OUT_CHUNK])
                                                     await asyncio.sleep(0)  # let other tasks run
                                             await send_audio(websocket, part.inline_data.data)
-
-                        # Handle the show_image function call.
-                        if response.tool_call:
-                            function_responses = []
-
-                            for call in response.tool_call.function_calls:
-                                if call.name == "show_image":
-                                    try:
-                                        prompt = call.args.get("prompt", "")
-
-                                        if not prompt:
-                                            raise ValueError("Image prompt is empty")
-
-                                        image_response = await client.aio.models.generate_content(
-                                            model=IMAGE_MODEL,
-                                            contents=prompt,
-                                            config=types.GenerateContentConfig(
-                                                response_modalities=["TEXT", "IMAGE"]
-                                            ),
-                                          )
-
-                                        image_bytes = None
-
-                                        if image_response.candidates:
-                                            for part in image_response.candidates[0].content.parts:
-                                                if part.inline_data and part.inline_data.data:
-                                                    image_bytes = part.inline_data.data
-                                                    break
-
-                                        if not image_bytes:
-                                            raise ValueError("No image returned by Gemini")
-
-                                        # Prepare the image for the 128x160 TFT.
-                                        with Image.open(BytesIO(image_bytes)) as img:
-                                            img = img.convert("RGB")
-                                            img = img.resize((128, 160))
-                                            output = BytesIO()
-                                            img.save(
-                                                output,
-                                                format="JPEG",
-                                                quality=80
-                                            )
-                                            jpeg_data = output.getvalue()
-
-                                        await websocket.send_text("IMAGE_START")
-                                        await websocket.send_bytes(jpeg_data)
-                                        await websocket.send_text("IMAGE_END")
-
-                                        result = {"status": "success"}
-
-                                    except Exception as image_error:
-                                        log.exception("Image generation failed")
-                                        await websocket.send_text(
-                                            f"IMAGE_ERROR:{str(image_error)}"
-                                        )
-                                        result = {
-                                            "status": "error",
-                                            "message": str(image_error)
-                                        }
-
-                                    function_responses.append(
-                                        types.FunctionResponse(
-                                            id=call.id,
-                                            name=call.name,
-                                            response=result
-                                        )
-                                    )
-
-                            if function_responses:
-                                await session.send_tool_response(
-                                    function_responses=function_responses
-                                )
-                                log.info(
-                                        "GEMINI TURN STATUS: complete=%s, interrupted=%s",
-                                        server_content.turn_complete,
-                                        server_content.interrupted
-                                    )
 
                         # Gemini has finished this response.
                         if server_content and server_content.turn_complete:
