@@ -26,8 +26,8 @@ SYSTEM_INSTRUCTION = """
 You are ROBO SPY 2.0, a friendly and concise voice assistant for warehouse workers.
 Give practical, safe, easy-to-understand answers. Do not claim to see the surroundings
 unless the system has actually supplied visual information. Keep spoken answers brief.
-For general knowledge questions, use Google Search when current or factual information
-is needed, then answer in a few short, easy-to-understand sentences. Never invent
+For general knowledge questions, answer briefly using your available knowledge.
+If a question requires current internet information that you cannot verify, say so honestly. Never invent
 operational facts, and advise the worker to follow site safety procedures.
 
 Your role:
@@ -102,8 +102,6 @@ def live_config():
                 prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name="Puck")
             )
         ),
-        # Built-in Google Search grounding for general questions.
-        tools=[{"google_search": {}}],
     )
 
 @app.get("/greeting.wav")
