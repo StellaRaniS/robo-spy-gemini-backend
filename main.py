@@ -351,22 +351,22 @@ async def robo_spy_websocket(websocket: WebSocket):
                                         if not prompt:
                                             raise ValueError("Image prompt is empty")
 
-                                       response = await client.aio.models.generate_content(
-                                                    model=IMAGE_MODEL,
-                                                    contents=prompt,
-                                                    config=types.GenerateContentConfig(
-                                                        response_modalities=["TEXT", "IMAGE"]
-                                                    ),
-                                                )
-                                                
-                                                image_bytes = None
-                                                
-                                        if response.candidates:
-                                            for part in response.candidates[0].content.parts:
+                                        image_response = await client.aio.models.generate_content(
+                                            model=IMAGE_MODEL,
+                                            contents=prompt,
+                                            config=types.GenerateContentConfig(
+                                                response_modalities=["TEXT", "IMAGE"]
+                                            ),
+                                          )
+
+                                        image_bytes = None
+
+                                        if image_response.candidates:
+                                            for part in image_response.candidates[0].content.parts:
                                                 if part.inline_data and part.inline_data.data:
                                                     image_bytes = part.inline_data.data
                                                     break
-                                        
+
                                         if not image_bytes:
                                             raise ValueError("No image returned by Gemini")
 
